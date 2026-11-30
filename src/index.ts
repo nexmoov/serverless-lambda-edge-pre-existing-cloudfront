@@ -100,6 +100,11 @@ export default class ServerlessLambdaEdgePreExistingCloudFront implements Server
   }
 
   public async setupLambdaEdgePreExistingCloudFront() {
+    if (!this.checkAllowedDeployStage()) {
+      return
+    }
+    const currentStage = `${this.serverless.service.provider.stage}`
+
     const functions = this.serverless.service.getAllFunctions()
     const functionNames = functions.filter((functionName) => {
       const functionObj = this.serverless.service.getFunction(functionName)
@@ -110,11 +115,13 @@ export default class ServerlessLambdaEdgePreExistingCloudFront implements Server
     for (const functionName of functionNames) {
       const functionObj = this.serverless.service.getFunction(functionName)
       const events: PreExistingCloudFrontEvent[] = functionObj.events.filter(
-        (event: PreExistingCloudFrontEvent) =>
-          event.preExistingCloudFront &&
-          this.checkAllowedDeployStage() &&
-          (event.preExistingCloudFront.stage === undefined ||
-            event.preExistingCloudFront.stage == `${this.serverless.service.provider.stage}`)
+        (event: PreExistingCloudFrontEvent) => {
+          if (!event.preExistingCloudFront) {
+            return false
+          }
+          const eventStage = event.preExistingCloudFront.stage
+          return eventStage === undefined || eventStage === currentStage
+        }
       )
       if (events.length === 0) {
         continue
@@ -152,26 +159,26 @@ export default class ServerlessLambdaEdgePreExistingCloudFront implements Server
     )
     const distributionConfig = config.Distribution.DistributionConfig
 
-    let changed = false
+    let anyAssociationChanged = false
     for (const { preExistingCloudFront, functionArn } of associations) {
       if (preExistingCloudFront.pathPattern === '*') {
-        changed =
+        anyAssociationChanged =
           this.associateFunction(
             distributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations,
             preExistingCloudFront,
             functionArn
-          ) || changed
+          ) || anyAssociationChanged
       } else {
-        changed =
+        anyAssociationChanged =
           this.associateNonDefaultCacheBehaviors(
             distributionConfig.CacheBehaviors,
             preExistingCloudFront,
             functionArn
-          ) || changed
+          ) || anyAssociationChanged
       }
     }
 
-    if (!changed) {
+    if (!anyAssociationChanged) {
       this.log.notice(
         `${resolvedDistributionId} CloudFront Distribution already has these associations, skipping update.`
       )
@@ -213,18 +220,18 @@ export default class ServerlessLambdaEdgePreExistingCloudFront implements Server
     preExistingCloudFront: PreExistingCloudFrontEvent['preExistingCloudFront'],
     functionArn: string
   ) {
-    let changed = false
+    let anyAssociationChanged = false
     for (const cacheBehavior of cacheBehaviors.Items) {
       if (preExistingCloudFront.pathPattern === cacheBehavior.PathPattern) {
-        changed =
+        anyAssociationChanged =
           this.associateFunction(
             cacheBehavior.LambdaFunctionAssociations,
             preExistingCloudFront,
             functionArn
-          ) || changed
+          ) || anyAssociationChanged
       }
     }
-    return changed
+    return anyAssociationChanged
   }
 
   /**
